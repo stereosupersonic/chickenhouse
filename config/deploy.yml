@@ -137,7 +137,7 @@ accessories:
     host: 37.120.188.157
     env:
       clear:
-        RESTIC_REPOSITORY: s3:s3.eu-west-1.amazonaws.com/podi-backup/chickenhouse
+        RESTIC_REPOSITORY: s3:s3.eu-west-1.amazonaws.com/chickenhouse-backups/chickenhouse
         RESTIC_BACKUP_SOURCES: /data/dumps
         BACKUP_CRON: "0 0 4 * * *" # Daily at 4 AM (with seconds), after the 2 AM dump
         RESTIC_FORGET_ARGS: --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune
