@@ -44,3 +44,6 @@
 /.claude
 /.kamal
 squirrel.toml
+
+# Production database dump fetched by bin/dbdownload
+/latest.dump
