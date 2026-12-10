@@ -26,4 +26,7 @@ Backups
   `config/deploy.yml` and the keys from `.kamal/secrets`, through rclone in Docker. Older dumps can be downloaded in
   the AWS console. Restore into a throwaway `postgres:17` container first (`--mount`, not `-v`: the colons in the
   dump's name break `-v`).
+* `bin/dbsync [file]` replaces `chickenhouse_development` with the newest dump (fetched by `bin/dbdownload`) or with
+  `file`, then runs `db:migrate` and `db:test:prepare`. It needs `pg_restore` 17 or newer, e.g. from
+  `brew install libpq` with `/opt/homebrew/opt/libpq/bin` early in `PATH`.
 * `bin/kamal deploy` never touches accessories: a change needs `bin/kamal accessory reboot <name>`.

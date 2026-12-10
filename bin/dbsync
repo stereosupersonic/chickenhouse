@@ -1,0 +1,53 @@
+#!/usr/bin/env ruby
+
+# / Usage: bin/dbsync [</path/to_a_dump>] [<options>]
+# / replaces the development database with the data of
+# / a given dump file or of the latest production dump from the off-site backup
+# /
+# / --help                        show usage message
+#
+# Needs pg_restore of at least the Postgres major version of production (17).
+
+require "yaml"
+require "erb"
+
+if ARGV.include?("help") || ARGV.include?("--help")
+  system "grep '^# /' <'#{__FILE__}' |cut -c5-"
+  exit 2
+end
+
+def safe_system(env = {}, cmd)
+  system(env, cmd)
+  raise "ERROR during: '#{cmd}'" if $? != 0
+end
+
+db_config_file = File.expand_path(File.join(File.dirname(__FILE__), "..", "config", "database.yml"))
+
+db_config = YAML.load(ERB.new(File.read(db_config_file)).result, aliases: true)
+
+development_db_name     = db_config["development"]["database"]
+development_db_user     = db_config["development"]["username"]
+development_db_host     = db_config["development"]["host"]
+development_db_port     = db_config["development"]["port"]
+development_db_password = db_config["development"]["password"]
+
+if ARGV[0] && File.file?(ARGV[0])
+  dump_file_name = ARGV[0]
+else
+  dump_file_name = "latest.dump"
+  safe_system("bin/dbdownload")
+end
+
+puts "start import dump file"
+postgres_pw = development_db_password ? { "PGPASSWORD" => development_db_password.to_s } : {}
+
+# --if-exists lets --clean skip objects the development database doesn't have, so any error is a real one.
+safe_system(postgres_pw,
+            "pg_restore --clean --if-exists --no-acl --no-owner " \
+            "#{' -U ' + development_db_user if development_db_user} " \
+            "#{' -h ' + development_db_host if development_db_host} " \
+            "#{' -p ' + development_db_port.to_s if development_db_port} " \
+            " -d #{development_db_name} #{dump_file_name}")
+
+safe_system "bin/rails db:migrate --trace"
+safe_system "bin/rails db:test:prepare --trace" unless ENV["RAILS_ENV"].to_s == "production"
