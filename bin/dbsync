@@ -1,0 +1,71 @@
+#!/usr/bin/env ruby
+
+# / Usage: bin/dbsync [</path/to_a_dump>] [<options>]
+# / replaces the development database with the data of
+# / a given dump file or of the latest production dump from the off-site backup
+# /
+# / --server                      dump the live production database over SSH instead
+# / --help                        show usage message
+#
+# Needs pg_restore of at least the Postgres major version of production (17).
+# --server reads the host, SSH user and database of the postgres accessory from config/deploy.yml.
+
+require "yaml"
+require "erb"
+
+if ARGV.include?("help") || ARGV.include?("--help")
+  system "grep '^# /' <'#{__FILE__}' |cut -c5-"
+  exit 2
+end
+
+def safe_system(env = {}, cmd)
+  system(env, cmd)
+  raise "ERROR during: '#{cmd}'" if $? != 0
+end
+
+db_config_file = File.expand_path(File.join(File.dirname(__FILE__), "..", "config", "database.yml"))
+
+db_config = YAML.load(ERB.new(File.read(db_config_file)).result, aliases: true)
+
+development_db_name     = db_config["development"]["database"]
+development_db_user     = db_config["development"]["username"]
+development_db_host     = db_config["development"]["host"]
+development_db_port     = db_config["development"]["port"]
+development_db_password = db_config["development"]["password"]
+
+def dump_from_server(dump_file_name)
+  deploy_file = File.expand_path(File.join(File.dirname(__FILE__), "..", "config", "deploy.yml"))
+  # The builder's DEPLOY_TIMESTAMP parses as a Time.
+  deploy = YAML.load(ERB.new(File.read(deploy_file)).result, aliases: true, permitted_classes: [ Time ])
+  postgres = deploy["accessories"]["postgres"]
+  container = "#{deploy['service']}-postgres"
+
+  puts "dump #{postgres['env']['clear']['POSTGRES_DB']} on #{postgres['host']}"
+  safe_system("ssh #{deploy['ssh']['user']}@#{postgres['host']} " \
+              "'docker exec #{container} pg_dump --username=postgres --format=custom --no-owner --no-acl " \
+              "#{postgres['env']['clear']['POSTGRES_DB']}' > #{dump_file_name}")
+end
+
+if ARGV.include?("--server")
+  dump_file_name = "latest.dump"
+  dump_from_server(dump_file_name)
+elsif ARGV[0] && File.file?(ARGV[0])
+  dump_file_name = ARGV[0]
+else
+  dump_file_name = "latest.dump"
+  safe_system("bin/dbdownload")
+end
+
+puts "start import dump file"
+postgres_pw = development_db_password ? { "PGPASSWORD" => development_db_password.to_s } : {}
+
+# --if-exists lets --clean skip objects the development database doesn't have, so any error is a real one.
+safe_system(postgres_pw,
+            "pg_restore --clean --if-exists --no-acl --no-owner " \
+            "#{' -U ' + development_db_user if development_db_user} " \
+            "#{' -h ' + development_db_host if development_db_host} " \
+            "#{' -p ' + development_db_port.to_s if development_db_port} " \
+            " -d #{development_db_name} #{dump_file_name}")
+
+safe_system "bin/rails db:migrate --trace"
+safe_system "bin/rails db:test:prepare --trace" unless ENV["RAILS_ENV"].to_s == "production"
