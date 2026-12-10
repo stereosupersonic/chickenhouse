@@ -12,39 +12,39 @@
 
 require "yaml"
 require "erb"
+require "json"
 
 if ARGV.include?("help") || ARGV.include?("--help")
   system "grep '^# /' <'#{__FILE__}' |cut -c5-"
   exit 2
 end
 
-def safe_system(env = {}, cmd)
+def safe_system(cmd, env: {})
   system(env, cmd)
   raise "ERROR during: '#{cmd}'" if $? != 0
 end
-
-db_config_file = File.expand_path(File.join(File.dirname(__FILE__), "..", "config", "database.yml"))
-
-db_config = YAML.load(ERB.new(File.read(db_config_file)).result, aliases: true)
-
-development_db_name     = db_config["development"]["database"]
-development_db_user     = db_config["development"]["username"]
-development_db_host     = db_config["development"]["host"]
-development_db_port     = db_config["development"]["port"]
-development_db_password = db_config["development"]["password"]
 
 def dump_from_server(dump_file_name)
   deploy_file = File.expand_path(File.join(File.dirname(__FILE__), "..", "config", "deploy.yml"))
   # The builder's DEPLOY_TIMESTAMP parses as a Time.
   deploy = YAML.load(ERB.new(File.read(deploy_file)).result, aliases: true, permitted_classes: [ Time ])
   postgres = deploy["accessories"]["postgres"]
-  container = "#{deploy['service']}-postgres"
+  database = postgres["env"]["clear"]["POSTGRES_DB"]
 
-  puts "dump #{postgres['env']['clear']['POSTGRES_DB']} on #{postgres['host']}"
+  puts "dump #{database} on #{postgres['host']}"
   safe_system("ssh #{deploy['ssh']['user']}@#{postgres['host']} " \
-              "'docker exec #{container} pg_dump --username=postgres --format=custom --no-owner --no-acl " \
-              "#{postgres['env']['clear']['POSTGRES_DB']}' > #{dump_file_name}")
+              "'docker exec #{deploy['service']}-postgres pg_dump --username=postgres --format=custom " \
+              "--no-owner --no-acl #{database}' > #{dump_file_name}")
 end
+
+# Through Rails, as database.yml may use Rails in its ERB; "primary" is the main database of every setup.
+output = IO.popen([ "bin/rails", "runner", <<~RUBY ], &:read)
+  config = ActiveRecord::Base.configurations.configs_for(env_name: "development", name: "primary")
+  puts config.configuration_hash.to_json
+RUBY
+raise "ERROR reading the development database config" unless $?.success?
+
+development = JSON.parse(output.lines.last) # the JSON is the last line, after any boot output
 
 if ARGV.include?("--server")
   dump_file_name = "latest.dump"
@@ -56,16 +56,20 @@ else
   safe_system("bin/dbdownload")
 end
 
+safe_system "bin/rails db:create"
+
 puts "start import dump file"
-postgres_pw = development_db_password ? { "PGPASSWORD" => development_db_password.to_s } : {}
+postgres_pw = development["password"] ? { "PGPASSWORD" => development["password"].to_s } : {}
 
 # --if-exists lets --clean skip objects the development database doesn't have, so any error is a real one.
-safe_system(postgres_pw,
-            "pg_restore --clean --if-exists --no-acl --no-owner " \
-            "#{' -U ' + development_db_user if development_db_user} " \
-            "#{' -h ' + development_db_host if development_db_host} " \
-            "#{' -p ' + development_db_port.to_s if development_db_port} " \
-            " -d #{development_db_name} #{dump_file_name}")
+safe_system("pg_restore --clean --if-exists --no-acl --no-owner " \
+            "#{' -U ' + development['username'] if development['username']} " \
+            "#{' -h ' + development['host'] if development['host']} " \
+            "#{' -p ' + development['port'].to_s if development['port']} " \
+            " -d #{development['database']} #{dump_file_name}",
+            env: postgres_pw)
 
+# The dump records "production" in ar_internal_metadata, and Rails refuses destructive tasks on such a database.
+safe_system "bin/rails db:environment:set RAILS_ENV=development"
 safe_system "bin/rails db:migrate --trace"
 safe_system "bin/rails db:test:prepare --trace" unless ENV["RAILS_ENV"].to_s == "production"
