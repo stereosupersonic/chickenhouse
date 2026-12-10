@@ -28,5 +28,6 @@ Backups
   dump's name break `-v`).
 * `bin/dbsync [file]` replaces `chickenhouse_development` with the newest dump (fetched by `bin/dbdownload`) or with
   `file`, then runs `db:migrate` and `db:test:prepare`. It needs `pg_restore` 17 or newer, e.g. from
-  `brew install libpq` with `/opt/homebrew/opt/libpq/bin` early in `PATH`.
+  `brew install libpq` with `/opt/homebrew/opt/libpq/bin` early in `PATH`. `bin/dbsync --server` dumps the live
+  production database over SSH instead.
 * `bin/kamal deploy` never touches accessories: a change needs `bin/kamal accessory reboot <name>`.
