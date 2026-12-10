@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Downloads the newest production database dump from the off-site backup in S3.
+#
+#   bin/dbdownload [file]      default: latest.dump in the app root
+#
+# Reads the bucket, its region and the rclone image from config/deploy.yml (accessory
+# backup_offsite) and BACKUP_AWS_ACCESS_KEY_ID and BACKUP_AWS_SECRET_ACCESS_KEY from
+# .kamal/secrets. Runs rclone through Docker, in the same image as the server, and needs
+# no access to the server.
+
+set -Eeuo pipefail
+
+app_root="$(cd "$(dirname "$0")/.." && pwd)"
+deploy_file="$app_root/config/deploy.yml"
+secrets_file="$app_root/.kamal/secrets"
+target_file="${1:-$app_root/latest.dump}"
+
+docker info >/dev/null 2>&1 || { echo "Docker is not running" >&2; exit 1; }
+[ -f "$secrets_file" ] || { echo "not found: $secrets_file" >&2; exit 1; }
+
+# Value of KEY=value in .kamal/secrets, without surrounding quotes.
+secret() {
+  local value
+  value=$(grep -E "^$1=" "$secrets_file" | tail -1 | cut -d= -f2-)
+  value="${value%\"}"; value="${value#\"}"
+  value="${value%\'}"; value="${value#\'}"
+  if [ -z "$value" ]; then
+    echo "$1 is missing in $secrets_file" >&2
+    exit 1
+  fi
+  printf '%s' "$value"
+}
+
+# Value of a key in the backup_offsite accessory of config/deploy.yml.
+backup_setting() {
+  awk -v key="$1:" '/^  backup_offsite:/ {found=1} found && $1 == key {print $2; exit}' "$deploy_file"
+}
+
+bucket=$(backup_setting BUCKET)
+rclone_image=$(backup_setting image)
+RCLONE_CONFIG_S3_REGION=$(backup_setting RCLONE_CONFIG_S3_REGION)
+[ -n "$bucket" ] && [ -n "$rclone_image" ] && [ -n "$RCLONE_CONFIG_S3_REGION" ] ||
+  { echo "no backup_offsite accessory in $deploy_file" >&2; exit 1; }
+
+AWS_ACCESS_KEY_ID=$(secret BACKUP_AWS_ACCESS_KEY_ID)
+AWS_SECRET_ACCESS_KEY=$(secret BACKUP_AWS_SECRET_ACCESS_KEY)
+export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY RCLONE_CONFIG_S3_REGION
+
+# The variables are passed by name only, so their values never show up in `ps`.
+rclone() {
+  docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e RCLONE_CONFIG_S3_REGION -e RCLONE_CONFIG=/dev/null \
+    -e RCLONE_CONFIG_S3_TYPE=s3 -e RCLONE_CONFIG_S3_PROVIDER=AWS -e RCLONE_CONFIG_S3_ENV_AUTH=true \
+    "$rclone_image" "$@"
+}
+
+# Dump names start with the date, so the last one sorted is the newest.
+dump_name=$(rclone lsf --files-only "s3:$bucket/daily/" | grep -E '\.dmp$' | sort | tail -1)
+[ -n "$dump_name" ] || { echo "no .dmp file in s3://$bucket/daily/" >&2; exit 1; }
+
+echo "Downloading s3://$bucket/daily/$dump_name"
+rclone cat "s3:$bucket/daily/$dump_name" > "$target_file"
+echo "Saved $target_file ($(du -h "$target_file" | cut -f1))"

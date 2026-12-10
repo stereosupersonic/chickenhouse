@@ -130,4 +130,31 @@ accessories:
       secret:
         - POSTGRES_PASS
     directories:
-      - /home/stereosonic/backups:/backups
+      - /home/stereosonic/backups/chickenhouse:/backups
+
+  backup_offsite:
+    image: rclone/rclone:1.76.0
+    host: 37.120.188.157
+    options:
+      entrypoint: /bin/sh
+    # crond runs config/backup/upload.sh on the schedule in config/backup/crontab. It ignores a crontab
+    # that root doesn't own, and Kamal uploads files as the SSH user, so `crontab` installs a root-owned copy.
+    cmd: -c "crontab /backup/crontab && exec crond -f -l 2"
+    env:
+      clear:
+        BUCKET: chickenhouse-backups # eu-west-1
+        RCLONE_CONFIG: /dev/null # No config file: the remote "s3" comes from the variables below
+        RCLONE_CONFIG_S3_TYPE: s3
+        RCLONE_CONFIG_S3_PROVIDER: AWS
+        RCLONE_CONFIG_S3_ENV_AUTH: true
+        RCLONE_CONFIG_S3_REGION: eu-west-1
+        RCLONE_CONFIG_S3_NO_CHECK_BUCKET: true # The IAM user may not create buckets
+      secret:
+        - AWS_ACCESS_KEY_ID:BACKUP_AWS_ACCESS_KEY_ID
+        - AWS_SECRET_ACCESS_KEY:BACKUP_AWS_SECRET_ACCESS_KEY
+        - KUMA_PUSH_URL
+    files:
+      - config/backup/upload.sh:/backup/upload.sh
+      - config/backup/crontab:/backup/crontab
+    volumes:
+      - /home/stereosonic/backups/chickenhouse:/data/dumps:ro
