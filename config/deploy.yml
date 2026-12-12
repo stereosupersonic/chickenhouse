@@ -19,7 +19,9 @@ servers:
 # Note: If using Cloudflare, set encryption mode in SSL/TLS setting to "Full" to enable CF-to-app encryption.
 proxy:
   ssl: true
-  host: www.henaheisl.de, henaheisl.de
+  hosts:
+    - www.henaheisl.de
+    - henaheisl.de
 
 # Use local registry on the server (no external registry needed).
 # Kamal forwards this port from sun to the runner while it pushes the image. songinfo (5556) and exhiby (5558)
