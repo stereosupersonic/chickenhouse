@@ -198,7 +198,7 @@ GEM
       ice_cube (~> 0.16)
       logger
     ice_cube (0.17.0)
-    image_processing (2.3.3)
+    image_processing (2.3.4)
     io-console (0.9.6)
     irb (1.19.0)
       pp (>= 0.6.0)
@@ -293,7 +293,7 @@ GEM
     openssl (4.1.0)
     ostruct (0.6.3)
     pagy (9.4.0)
-    parallel (2.3.0)
+    parallel (2.3.1)
     parser (3.3.14.0)
       ast (~> 2.4.1)
       racc
